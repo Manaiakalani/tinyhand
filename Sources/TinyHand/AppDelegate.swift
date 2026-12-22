@@ -68,6 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pendingURLs = []
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         overlay.deactivate()
         try? FileManager.default.removeItem(at: Automation.stateURL)
