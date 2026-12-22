@@ -25,26 +25,12 @@ enum TapSoundChoice: String, CaseIterable {
     }
 }
 
-/// Plays the tap sound. Every AVAudioEngine call runs on `queue`, never on the main thread:
-/// when another app reshapes the output device (Google Meet sharing a tab or screen with audio),
-/// the engine can fail every render cycle, and calls that wait on the render thread then stall
-/// for seconds. Off the main thread such a stall costs a missing tap sound, not a frozen pointer.
 final class TapSound {
-    private static let players = 4
-    private static let maxFramesToRender: AUAudioFrameCount = 4096
-
-    private let queue = DispatchQueue(label: "TinyHand tap sound", qos: .userInteractive)
     private let buffers: [TapSoundChoice: AVAudioPCMBuffer]
     private let format: AVAudioFormat
-
-    // Touched only on `queue`.
     private var choice: TapSoundChoice
-    private var engine: AVAudioEngine?
-    private var nodes: [AVAudioPlayerNode] = []
-    private var next = 0
-    private var generation = 0
-    private var configObserver: NSObjectProtocol?
-    private var idleStop: DispatchWorkItem?
+    private var player: TapPlayer
+    private var powerObservers: [NSObjectProtocol] = []
 
     /// Read and written on the main thread.
     var enabled = true
@@ -59,31 +45,142 @@ final class TapSound {
         }
         self.buffers = buffers
         format = buffers.values.first?.format ?? AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        player = TapPlayer(format: format)
+
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            powerObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.player.reset()
+            })
+        }
+    }
+
+    deinit {
+        powerObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
     }
 
     func load(_ choice: TapSoundChoice) {
-        queue.async { [weak self] in
-            self?.choice = choice
-        }
+        self.choice = choice
     }
 
     func warm() {
-        queue.async { [weak self] in
-            self?.start()
-        }
+        replaceStuckPlayer()
+        player.warm()
     }
 
     func play() {
-        guard enabled else {
+        guard enabled, let buffer = buffers[choice] else {
             return
         }
+        replaceStuckPlayer()
+        player.play(buffer)
+    }
+
+    private func replaceStuckPlayer() {
+        guard player.isStuck else {
+            return
+        }
+        Log.write("audio engine is stuck; starting a new one")
+        player.abandon()
+        player = TapPlayer(format: format)
+    }
+
+    private static func read(_ choice: TapSoundChoice) -> AVAudioPCMBuffer? {
+        let name = "tap_\(choice.rawValue)"
+        let exeDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        let candidates = [
+            Bundle.main.url(forResource: name, withExtension: "wav"),
+            exeDir.appendingPathComponent("\(name).wav"),
+            exeDir.appendingPathComponent("assets/sounds/\(name).wav"),
+            URL(fileURLWithPath: "assets/sounds/\(name).wav"),
+        ].compactMap { $0 }
+        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
+            guard let file = try? AVAudioFile(forReading: url),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+                continue
+            }
+            if (try? file.read(into: buffer)) != nil {
+                return buffer
+            }
+        }
+        return nil
+    }
+}
+
+/// Plays the tap sound. Every AVAudioEngine call runs on `queue`, never on the main thread:
+/// when another app reshapes the output device (Google Meet sharing a tab or screen with audio),
+/// the engine can fail every render cycle, and calls that wait on the render thread then stall
+/// for seconds. Off the main thread such a stall costs a missing tap sound, not a frozen pointer.
+final class TapPlayer {
+    private static let players = 4
+    private static let maxFramesToRender: AUAudioFrameCount = 4096
+    private static let stuckAfter: TimeInterval = 5
+
+    private let queue = DispatchQueue(label: "TinyHand tap sound", qos: .userInteractive)
+    private let format: AVAudioFormat
+    private let stateLock = NSLock()
+    private var busySince: DispatchTime?
+    private var abandoned = false
+
+    // Touched only on `queue`.
+    private var engine: AVAudioEngine?
+    private var nodes: [AVAudioPlayerNode] = []
+    private var next = 0
+    private var generation = 0
+    private var configObserver: NSObjectProtocol?
+    private var idleStop: DispatchWorkItem?
+
+    init(format: AVAudioFormat) {
+        self.format = format
+    }
+
+    var isStuck: Bool {
+        guard let since = stateLock.withLock({ busySince }) else {
+            return false
+        }
+        return DispatchTime.now() > since + TapPlayer.stuckAfter
+    }
+
+    func abandon() {
+        stateLock.withLock { abandoned = true }
+    }
+
+    func warm() {
+        enqueue { $0.start() }
+    }
+
+    func play(_ buffer: AVAudioPCMBuffer) {
+        enqueue { $0.playNow(buffer) }
+    }
+
+    func reset() {
+        enqueue { $0.teardown() }
+    }
+
+    func enqueue(_ work: @escaping (TapPlayer) -> Void) {
         queue.async { [weak self] in
-            self?.playNow()
+            self?.run(work)
         }
     }
 
-    private func playNow() {
-        guard let buffer = buffers[choice], start(), !nodes.isEmpty else {
+    private func run(_ work: (TapPlayer) -> Void) {
+        let proceed = stateLock.withLock { () -> Bool in
+            guard !abandoned else {
+                return false
+            }
+            busySince = .now()
+            return true
+        }
+        guard proceed else {
+            teardown()
+            return
+        }
+        work(self)
+        stateLock.withLock { busySince = nil }
+    }
+
+    private func playNow(_ buffer: AVAudioPCMBuffer) {
+        guard start(), !nodes.isEmpty else {
             return
         }
         let node = nodes[next % nodes.count]
@@ -105,7 +202,7 @@ final class TapSound {
                 return
             }
             Log.write("tap sound was not rendered; rebuilding the audio engine")
-            self.teardown()
+            self.run { $0.teardown() }
         }
     }
 
@@ -121,7 +218,7 @@ final class TapSound {
 
         let engine = AVAudioEngine()
         var nodes: [AVAudioPlayerNode] = []
-        for _ in 0..<TapSound.players {
+        for _ in 0..<TapPlayer.players {
             let node = AVAudioPlayerNode()
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -130,18 +227,18 @@ final class TapSound {
         // Leave headroom for output devices that ask for more frames per cycle than the engine
         // sized itself for (the cause of kAudioUnitErr_TooManyFramesToProcess).
         for unit in nodes.map(\.auAudioUnit) + [engine.mainMixerNode.auAudioUnit]
-        where !unit.renderResourcesAllocated && unit.maximumFramesToRender < TapSound.maxFramesToRender {
-            unit.maximumFramesToRender = TapSound.maxFramesToRender
+        where !unit.renderResourcesAllocated && unit.maximumFramesToRender < TapPlayer.maxFramesToRender {
+            unit.maximumFramesToRender = TapPlayer.maxFramesToRender
         }
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
-            self?.queue.async {
-                guard let self = self, self.engine === engine else {
+            self?.enqueue { player in
+                guard player.engine === engine else {
                     return
                 }
                 Log.write("audio configuration changed; rebuilding the audio engine")
-                self.teardown()
+                player.teardown()
             }
         }
         engine.prepare()
@@ -177,30 +274,9 @@ final class TapSound {
     private func scheduleIdleStop() {
         idleStop?.cancel()
         let stop = DispatchWorkItem { [weak self] in
-            self?.teardown()
+            self?.run { $0.teardown() }
         }
         idleStop = stop
         queue.asyncAfter(deadline: .now() + 30, execute: stop)
-    }
-
-    private static func read(_ choice: TapSoundChoice) -> AVAudioPCMBuffer? {
-        let name = "tap_\(choice.rawValue)"
-        let exeDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-        let candidates = [
-            Bundle.main.url(forResource: name, withExtension: "wav"),
-            exeDir.appendingPathComponent("\(name).wav"),
-            exeDir.appendingPathComponent("assets/sounds/\(name).wav"),
-            URL(fileURLWithPath: "assets/sounds/\(name).wav"),
-        ].compactMap { $0 }
-        for url in candidates where FileManager.default.fileExists(atPath: url.path) {
-            guard let file = try? AVAudioFile(forReading: url),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
-                continue
-            }
-            if (try? file.read(into: buffer)) != nil {
-                return buffer
-            }
-        }
-        return nil
     }
 }
