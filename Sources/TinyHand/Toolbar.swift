@@ -19,6 +19,7 @@ final class Toolbar {
     private let stack = NSStackView()
     private var styleButtons: [PointerStyle: Button] = [:]
     private var shownStyles: [PointerStyle] = []
+    private var shownTips: [String] = []
     private var current: PointerStyle?
     private var inkButton: Button?
     private var swatches: [InkChoice: Button] = [:]
@@ -206,21 +207,26 @@ final class Toolbar {
     }
 
     private func rebuildStyles() {
-        var styles = Preferences.pinnedStyles
+        let pinned = Preferences.pinnedStyles
+        var styles = pinned
         if let c = current, !styles.contains(c) {
             styles.append(c)
         }
-        if styles == shownStyles {
+        let tips = styles.enumerated().map { i, style in
+            Preferences.pointerShortcuts && i < pinned.count ? "\(style.title)  (\(Shortcut.pointerDisplay(i)))" : style.title
+        }
+        if styles == shownStyles && tips == shownTips {
             return
         }
         shownStyles = styles
+        shownTips = tips
         for b in styleButtons.values {
             actions[b] = nil
             b.removeFromSuperview()
         }
         styleButtons = [:]
         for (i, style) in styles.enumerated() {
-            let b = makeButton(image: Toolbar.icon(for: style), tip: style.title) { [weak self] in
+            let b = makeButton(image: Toolbar.icon(for: style), tip: tips[i]) { [weak self] in
                 self?.onPick?(style)
             }
             styleButtons[style] = b

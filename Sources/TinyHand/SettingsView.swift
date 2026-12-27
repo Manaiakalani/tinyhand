@@ -419,6 +419,10 @@ private struct GeneralPage: View {
                 Row("Clear the drawing") {
                     ShortcutField(shortcut: Preferences.clearShortcut, model: model) { model.applyClearShortcut?($0) ?? false }
                 }
+                Row("Switch pointers with ⌃⌥1 to ⌃⌥8", detail: "Picks them in toolbar order while the pointer is on.") {
+                    Toggle("", isOn: model.binding({ Preferences.pointerShortcuts }, { Preferences.pointerShortcuts = $0 }))
+                        .toggleStyle(.switch).labelsHidden().focusable(false)
+                }
             }
             if let error = model.shortcutError {
                 Text(error).font(.system(size: 12)).foregroundColor(.red)
@@ -978,31 +982,58 @@ private struct DrawingPage: View {
         ("After 10 seconds", 10),
         ("Keep until cleared", 0),
     ]
+    private static let keys: [(String, String)] = [
+        ("Straight line", "⇧"),
+        ("Arrow", "⌘"),
+        ("Straight arrow", "⇧⌘"),
+        ("Rectangle", "⌃"),
+        ("Square", "⌃⇧"),
+    ]
 
     var body: some View {
-        Card(title: "Ink") {
-            Row("Ink colour", detail: Preferences.inkChoice == .match ? "Matches each pointer." : "All pointers draw in \(Preferences.inkChoice.title.lowercased()).") {
-                HStack(spacing: 8) {
-                    ForEach(InkChoice.allCases, id: \.self) { choice in
-                        InkSwatch(choice: choice, selected: Preferences.inkChoice == choice) {
-                            Preferences.inkChoice = choice
-                            model.refresh()
+        VStack(alignment: .leading, spacing: 22) {
+            Card(title: "Ink") {
+                Row("Ink colour", detail: Preferences.inkChoice == .match ? "Matches each pointer." : "All pointers draw in \(Preferences.inkChoice.title.lowercased()).") {
+                    HStack(spacing: 8) {
+                        ForEach(InkChoice.allCases, id: \.self) { choice in
+                            InkSwatch(choice: choice, selected: Preferences.inkChoice == choice) {
+                                Preferences.inkChoice = choice
+                                model.refresh()
+                            }
                         }
                     }
                 }
+                Row("Lines fade", detail: "Clear them any time with \(Preferences.clearShortcut.display).") {
+                    Picker("", selection: model.binding({ Preferences.fadeSeconds }, { Preferences.fadeSeconds = $0 })) {
+                        ForEach(DrawingPage.choices, id: \.1) { choice in
+                            Text(choice.0).tag(choice.1)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    .focusable(false)
+                }
             }
-            Row("Lines fade", detail: "Clear them any time with \(Preferences.clearShortcut.display).") {
-                Picker("", selection: model.binding({ Preferences.fadeSeconds }, { Preferences.fadeSeconds = $0 })) {
-                    ForEach(DrawingPage.choices, id: \.1) { choice in
-                        Text(choice.0).tag(choice.1)
+            Card(title: "Hold while drawing") {
+                ForEach(DrawingPage.keys, id: \.0) { key in
+                    Row(key.0) {
+                        Text(key.1).font(.system(size: 13, weight: .medium)).foregroundColor(.secondary)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-                .focusable(false)
+            }
+            if let note = clashNote {
+                Text(note).font(.system(size: 11)).foregroundColor(.secondary).padding(.horizontal, 4)
             }
         }
+    }
+
+    private var clashNote: String? {
+        let key = Preferences.interactKey
+        guard key == .control || key == .command else {
+            return nil
+        }
+        return "\(key.symbol) is also your key for using the app, so start drawing first, then hold it."
     }
 }
 

@@ -36,6 +36,9 @@ Allow **Accessibility** when asked. It needs that to turn your clicks into taps.
 | Click | Tap (nothing underneath gets clicked) |
 | Hold and drag | Draw on the screen |
 | Hold **⌘** while drawing | Add an arrowhead to the end of the line |
+| Hold **⇧** while drawing | Straight line (add **⌘** for a straight arrow) |
+| Hold **⌃** while drawing | Rectangle (add **⇧** for a square) |
+| **⌃⌥1** to **⌃⌥8** | Switch to that pointer in the toolbar |
 | **⌃⌥X** | Clear the drawing |
 | **Esc** | Clear everything and turn the pointer off |
 

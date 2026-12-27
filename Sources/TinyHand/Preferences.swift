@@ -9,6 +9,16 @@ struct Shortcut: Equatable {
 
     static let toggleDefault = Shortcut(keyCode: UInt32(kVK_ANSI_H), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥H")
     static let clearDefault = Shortcut(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥X")
+
+    static let pointerModifiers = UInt32(controlKey | optionKey)
+    static let pointerKeyCodes = [
+        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4,
+        kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8,
+    ].map { UInt32($0) }
+
+    static func pointerDisplay(_ index: Int) -> String {
+        "⌃⌥\(index + 1)"
+    }
 }
 
 enum InteractKey: String, CaseIterable {
@@ -154,6 +164,11 @@ enum Preferences {
         set { set(newValue, "showInkButton") }
     }
 
+    static var pointerShortcuts: Bool {
+        get { defaults.object(forKey: "pointerShortcuts") as? Bool ?? true }
+        set { set(newValue, "pointerShortcuts") }
+    }
+
     static let maxPinned = 8
 
     static var pinnedStyles: [PointerStyle] {
@@ -187,7 +202,7 @@ enum Preferences {
     static func resetAll() {
         for key in ["shortcut.toggle", "shortcut.clear", "pointerSize", "showShadow", "fadeSeconds",
                     "sound.hands", "sound.laser", "interactKey", "interactKeepsHand", "doubleShiftClickThrough", "pinnedStyles", "pointerStyle",
-                    "inkChoice", "showInkButton", "showToolbar", "tapSound"] {
+                    "inkChoice", "showInkButton", "showToolbar", "tapSound", "pointerShortcuts"] {
             defaults.removeObject(forKey: key)
         }
         NotificationCenter.default.post(name: changed, object: nil)

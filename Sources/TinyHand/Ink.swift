@@ -1,5 +1,18 @@
 import AppKit
 
+enum InkShape {
+    case free, line, rectangle, square
+
+    init(_ flags: CGEventFlags) {
+        let shift = flags.contains(.maskShift)
+        if flags.contains(.maskControl) {
+            self = shift ? .square : .rectangle
+            return
+        }
+        self = shift ? .line : .free
+    }
+}
+
 final class Ink {
     let layer = CALayer()
     var keep: Bool { Preferences.fadeSeconds <= 0 }
@@ -23,6 +36,16 @@ final class Ink {
             }
         }
     }
+
+    var shape = InkShape.free {
+        didSet {
+            if shape != oldValue {
+                redraw()
+            }
+        }
+    }
+
+    private static let snapAngle = CGFloat.pi / 30
 
     private var stroke: CAShapeLayer?
     private var points: [CGPoint] = []
@@ -68,6 +91,7 @@ final class Ink {
         stroke = nil
         points = []
         arrow = false
+        shape = .free
         freeze(s)
         if keep {
             return
@@ -115,14 +139,57 @@ final class Ink {
         guard let s = stroke, let first = points.first else {
             return
         }
-        let path = smoothPath(first)
-        if arrow {
-            addHead(to: path, size: max(14, s.lineWidth * 3.2))
-        }
+        let path = shapePath(from: first, to: points.last ?? first, headSize: max(14, s.lineWidth * 3.2))
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         s.path = path
         CATransaction.commit()
+    }
+
+    private func shapePath(from first: CGPoint, to last: CGPoint, headSize: CGFloat) -> CGMutablePath {
+        switch shape {
+        case .free:
+            let path = smoothPath(first)
+            if arrow {
+                addHead(to: path, along: points, size: headSize)
+            }
+            return path
+        case .line:
+            let end = Ink.snapped(from: first, to: last)
+            let path = CGMutablePath()
+            path.move(to: first)
+            path.addLine(to: end)
+            if arrow {
+                addHead(to: path, along: [first, end], size: headSize)
+            }
+            return path
+        case .rectangle:
+            return Ink.box(from: first, width: last.x - first.x, height: last.y - first.y)
+        case .square:
+            let width = last.x - first.x
+            let height = last.y - first.y
+            let side = max(abs(width), abs(height))
+            return Ink.box(from: first, width: width < 0 ? -side : side, height: height < 0 ? -side : side)
+        }
+    }
+
+    private static func box(from origin: CGPoint, width: CGFloat, height: CGFloat) -> CGMutablePath {
+        let path = CGMutablePath()
+        path.addRect(CGRect(x: origin.x, y: origin.y, width: width, height: height).standardized)
+        return path
+    }
+
+    private static func snapped(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let step = CGFloat.pi / 4
+        let angle = atan2(dy, dx)
+        let nearest = (angle / step).rounded() * step
+        guard abs(angle - nearest) <= snapAngle else {
+            return end
+        }
+        let length = dx * cos(nearest) + dy * sin(nearest)
+        return CGPoint(x: start.x + cos(nearest) * length, y: start.y + sin(nearest) * length)
     }
 
     private func smoothPath(_ first: CGPoint) -> CGMutablePath {
@@ -144,7 +211,7 @@ final class Ink {
     }
 
     // Aims the head along the last stretch of the stroke, so a wobble at the very end doesn't twist it.
-    private func addHead(to path: CGMutablePath, size: CGFloat) {
+    private func addHead(to path: CGMutablePath, along points: [CGPoint], size: CGFloat) {
         guard let end = points.last else {
             return
         }

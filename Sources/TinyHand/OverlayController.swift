@@ -28,6 +28,7 @@ final class OverlayController {
     private var lastMenuScan = Date.distantPast
     private var menuOpeningUntil = Date.distantPast
     private var escHotKey: UInt32?
+    private var styleHotKeys: [UInt32?] = []
     private var lastPermissionCheck = Date.distantPast
 
     private static let busyInterval: TimeInterval = 1.0 / 120.0
@@ -140,6 +141,7 @@ final class OverlayController {
             if let self = self, !Preferences.doubleShiftClickThrough, self.isClickThrough {
                 self.setClickThrough(false)
             }
+            self?.syncStyleHotKeys()
             self?.armView.updateInkColor()
             self?.tapSound.load(Preferences.tapSound)
             if let self = self, self.armView.style != PointerStyle.saved {
@@ -267,7 +269,7 @@ final class OverlayController {
 
     private func shiftChanged(_ flags: NSEvent.ModifierFlags) {
         if armView.ink.isDrawing {
-            armView.ink.arrow = OverlayController.wantsArrow()
+            applyDrawingKeys()
         }
         guard Preferences.doubleShiftClickThrough else {
             return
@@ -372,12 +374,14 @@ final class OverlayController {
             }
             ink.begin(at: start, width: armView.inkWidth)
         }
-        ink.arrow = OverlayController.wantsArrow()
+        applyDrawingKeys()
         ink.extend(to: p)
     }
 
-    private static func wantsArrow() -> Bool {
-        CGEventSource.flagsState(.hidSystemState).contains(.maskCommand)
+    private func applyDrawingKeys() {
+        let flags = CGEventSource.flagsState(.hidSystemState)
+        armView.ink.arrow = flags.contains(.maskCommand)
+        armView.ink.shape = InkShape(flags)
     }
 
     private func localMouse() -> CGPoint? {
@@ -451,6 +455,7 @@ final class OverlayController {
             }
         }
         setEscEnabled(true)
+        syncStyleHotKeys()
         onActiveChanged?()
         return installed
     }
@@ -482,6 +487,7 @@ final class OverlayController {
         armView.pointerHidden = false
         inputTap.passThroughRects = []
         setEscEnabled(false)
+        syncStyleHotKeys()
         ownMenuOpen = false
         CursorHider.show()
         onActiveChanged?()
@@ -546,6 +552,31 @@ final class OverlayController {
             HotKeyCenter.shared.unregister(id)
             escHotKey = nil
         }
+    }
+
+    private func syncStyleHotKeys() {
+        let wanted = isActive && Preferences.pointerShortcuts ? Preferences.pinnedStyles.count : 0
+        guard styleHotKeys.count != wanted else {
+            return
+        }
+        styleHotKeys.compactMap { $0 }.forEach(HotKeyCenter.shared.unregister)
+        styleHotKeys = Shortcut.pointerKeyCodes.prefix(wanted).enumerated().map { index, keyCode in
+            let id = HotKeyCenter.shared.register(keyCode: keyCode, modifiers: Shortcut.pointerModifiers) { [weak self] in
+                self?.pickPinned(index)
+            }
+            if id == nil {
+                Log.write("shortcut \(Shortcut.pointerDisplay(index)) is taken")
+            }
+            return id
+        }
+    }
+
+    private func pickPinned(_ index: Int) {
+        let pinned = Preferences.pinnedStyles
+        guard pinned.indices.contains(index) else {
+            return
+        }
+        pick(pinned[index])
     }
 
     private static func menuBarRect(_ screen: NSScreen) -> CGRect {
