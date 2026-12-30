@@ -1,74 +1,64 @@
-<img src="./.github/logo.png" width="80" />
+# TinyHand for Windows
 
-# TinyHand
+A tiny hand on a stick that follows your mouse during presentations. Draw on top of the current screen, point with a laser, or tap without clicking the app underneath.
 
-[![Latest release](https://img.shields.io/github/v/release/nilbuild/tinyhand?display_name=tag&sort=semver&cacheSeconds=3600)](https://github.com/nilbuild/tinyhand/releases/latest)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](https://tinyhand.app)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+This branch ports [nilbuild/tinyhand](https://github.com/nilbuild/tinyhand) to Rust and Win32. The [original macOS project](README-macOS.md) is still here. Both use the same hand artwork and sound effects.
 
-A tiny hand on a stick that points at things on your Mac screen.
+## Run
 
-<img src="./.github/banner.jpg" alt="TinyHand: a tiny hand for your Mac" />
+Run `tinyhand.exe` on 64-bit Windows 10 or 11. It starts in the notification area, sometimes under the hidden icons arrow. Press **Ctrl+Alt+H** to show the pointer. Press **Esc** to clear the ink and return to your desktop.
 
-[![Download for macOS](https://img.shields.io/badge/Download_for_macOS-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/nilbuild/tinyhand/releases/latest/download/TinyHand.dmg)
-[![Visit website](https://img.shields.io/badge/Visit_website-ffffff?style=for-the-badge&logo=safari&logoColor=black)](https://tinyhand.app)
+The executable embeds all 36 hands and 15 tap sounds. It runs without an installer or administrator privileges.
 
-macOS 13 or later, Apple Silicon and Intel.
+| Action | Control |
+| --- | --- |
+| Toggle the overlay | Ctrl+Alt+H or click the tray icon |
+| Tap or draw | Left click or drag |
+| Straight line | Shift + drag |
+| Arrow | Alt + drag, optionally with Shift |
+| Rectangle or square | Ctrl + drag, optionally with Shift |
+| Select a toolbar pointer | Ctrl+Alt+1 through 8, or click its icon |
+| Clear ink | Ctrl+Alt+X or the trash icon |
+| Choose any hand, laser, size, fade time or sound | Right-click the overlay or the tray icon, or click **…** |
+| Quit the process | Choose **Quit TinyHand** from the menu |
 
-## Install
-
-With [Homebrew](https://brew.sh):
-
-```sh
-brew install --cask tinyhand
-```
-
-Or open `TinyHand.dmg`, drag TinyHand to Applications.
-
-Allow **Accessibility** when asked. It needs that to turn your clicks into taps. TinyHand updates itself.
-
-## Use
-
-| | |
-|---|---|
-| Click the menu bar icon, or **⌃⌥H** | Turn the pointer on or off |
-| Right-click the menu bar icon | Menu and Settings |
-| Click | Tap (nothing underneath gets clicked) |
-| Hold and drag | Draw on the screen |
-| Hold **⌘** while drawing | Add an arrowhead to the end of the line |
-| Hold **⇧** while drawing | Straight line (add **⌘** for a straight arrow) |
-| Hold **⌃** while drawing | Rectangle (add **⇧** for a square) |
-| **⌃⌥1** to **⌃⌥8** | Switch to that pointer in the toolbar |
-| **⌃⌥X** | Clear the drawing |
-| **Esc** | Clear everything and turn the pointer off |
-
-While the pointer is on, a small toolbar at the bottom of the screen lets you pick one of
-36 hands or a laser dot, mute the tap sound, or exit.
+The overlay captures mouse clicks on the current monitor. Switching monitors moves the overlay and clears existing ink. A shortcut reserved by another app may be unavailable. The toolbar and tray menu remain usable.
 
 ## Automation
 
-Launchers like Raycast or Alfred, and shell scripts, can control TinyHand with
-`tinyhand://` links. Use `open -g` so TinyHand doesn't take focus:
+Pass a command directly to the executable. Subsequent invocations send commands to the running instance.
 
-```sh
-open -g tinyhand://toggle
+```powershell
+.\tinyhand.exe on
+.\tinyhand.exe style/laser
+.\tinyhand.exe style/lavender
+.\tinyhand.exe sound/off
+.\tinyhand.exe clear
+.\tinyhand.exe off
+.\tinyhand.exe quit
 ```
 
-| Link | Action |
-|---|---|
-| `tinyhand://on`, `tinyhand://off`, `tinyhand://toggle` | Turn the pointer on, off, or flip it |
-| `tinyhand://clear` | Clear the drawing |
-| `tinyhand://style/<id>` | Switch to a hand (or `laser`) and turn the pointer on |
-| `tinyhand://sound/on`, `/off`, `/toggle` | Tap sound for the current pointer |
+Also supported are `toggle`, `sound/on`, and `sound/toggle`. The same commands accept a `tinyhand://` prefix as a command-line argument. Windows URL protocol registration is not automatic.
 
-While TinyHand runs, it keeps its current state in
-`~/Library/Application Support/TinyHand/state.json`: whether the pointer is on, the
-selected style, whether sound is on, and every style with its `id`, name and type
-(`hand`, `custom` or `laser`). The file is removed when TinyHand quits. It also
-records the app's `pid`, so a file left behind by a crash can be detected.
+Settings live in `%LOCALAPPDATA%\TinyHand\settings.json`. While running, the adjacent `state.json` lists the PID, active state, selected style, sound status and available styles.
 
-If TinyHand isn't running, opening any link launches it and then runs the command.
+## Build and test
+
+Use stable Rust with the x86_64-pc-windows-msvc toolchain, Visual Studio C++ Build Tools and the Windows SDK.
+
+```powershell
+cargo build --release --locked
+cargo test --release --locked
+cargo clippy --release --locked --all-targets -- -D warnings
+.\target\release\tinyhand.exe
+```
+
+Set `$env:TINYHAND_PREVIEW = "1"` before running tests to render a sample frame to `target/preview.png`.
+
+## Port status
+
+This first Windows version uses a layered window, a software renderer and a native tray menu. Custom hand creation, configurable shortcuts and toolbar pins, temporary click-through, shadows and automatic updates remain macOS-only. The Windows binary is unsigned.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE). Original TinyHand copyright 2026 Kamran Ahmed.
